@@ -1,5 +1,26 @@
 package gorex
 
+// Layout node keys distinguish a block from a split in a layout argument.
+const (
+	LayoutBlockKey = "block"
+	LayoutSplitKey = "split"
+)
+
+// Block layout keys describe the block to create.
+const (
+	LayoutFlavorKey  = "flavor"
+	LayoutOptionsKey = "options"
+	LayoutLabelKey   = "label"
+)
+
+// Split layout keys specify its direction, child nodes, and optional ratio.
+const (
+	LayoutDirectionKey = "direction"
+	LayoutBeforeKey    = "before"
+	LayoutAfterKey     = "after"
+	LayoutRatioKey     = "ratio"
+)
+
 // Split directions for SessionNewSplit, SessionMoveBlock, SessionResizePane,
 // and split nodes inside a layout.
 const (

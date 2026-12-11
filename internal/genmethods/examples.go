@@ -213,7 +213,11 @@ func (g *generator) exampleValue(fieldPath, typ string, fields []*field, raw jso
 		var out strings.Builder
 		out.WriteString("rex.Object{\n")
 		for _, key := range keys {
-			fmt.Fprintf(&out, "%q: %s,\n", key, rawLiteral(data[key]))
+			keyLiteral := strconv.Quote(key)
+			if strings.HasSuffix(fieldPath, "Layout") && (key == "block" || key == "split") {
+				keyLiteral = "rex.Layout" + goName(key) + "Key"
+			}
+			fmt.Fprintf(&out, "%s: %s,\n", keyLiteral, rawLiteral(data[key]))
 		}
 		out.WriteByte('}')
 		return out.String()

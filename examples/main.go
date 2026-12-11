@@ -32,7 +32,7 @@ func run(ctx context.Context) error {
 	sessionLabel := "go-rex-example"
 	windowLabel := "ls demo"
 	shell := rex.Object{
-		"block": json.RawMessage(`{"flavor":"` + rex.TerminalShellFlavor + `"}`),
+		rex.LayoutBlockKey: json.RawMessage(fmt.Sprintf("{%q:%q}", rex.LayoutFlavorKey, rex.TerminalShellFlavor)),
 	}
 	created, err := client.SessionCreate(ctx, rex.SessionCreateArgs{
 		Label: &sessionLabel,

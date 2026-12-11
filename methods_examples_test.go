@@ -25,10 +25,9 @@ func ExampleConn_BlockClose() {
 		log.Fatal(err)
 	}
 
-	blockId := "block:<uuid>"
 	reply, err := client.BlockClose(ctx, rex.BlockCloseArgs{
 		SessionID: sessionID,
-		BlockID:   &blockId,
+		BlockID:   new("block:<uuid>"),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -162,30 +161,30 @@ func ExampleConn_ClientKeymap() {
 	defer client.Close()
 
 	reply, err := client.ClientKeymap(ctx, rex.ClientKeymapArgs{
-		Actions: []rex.ClientKeymapArgsActionItem{{
+		Actions: []rex.ClientKeymapArgsActionItem{rex.ClientKeymapArgsActionItem{
 			Name:  "pane.split",
 			Kind:  new(rex.KeymapActionKindClient),
 			Title: new("Split Pane"),
-		}, {
+		}, rex.ClientKeymapArgsActionItem{
 			Name:  "pane.close",
 			Kind:  new(rex.KeymapActionKindClient),
 			Title: new("Close Pane"),
 		}},
-		Defaults: []rex.ClientKeymapArgsDefaultItem{{
+		Defaults: []rex.ClientKeymapArgsDefaultItem{rex.ClientKeymapArgsDefaultItem{
 			Name: "default",
-			Bindings: []rex.ClientKeymapArgsDefaultItemBindingItem{{
+			Bindings: []rex.ClientKeymapArgsDefaultItemBindingItem{rex.ClientKeymapArgsDefaultItemBindingItem{
 				Keys:   []string{"cmd+d"},
 				Action: "pane.split",
 				Args:   json.RawMessage(`{"direction":"right"}`),
 			}},
 		}},
-		Overrides: []rex.ClientKeymapArgsDefaultItem{{
+		Overrides: []rex.ClientKeymapArgsDefaultItem{rex.ClientKeymapArgsDefaultItem{
 			Name: "settings",
-			Bindings: []rex.ClientKeymapArgsDefaultItemBindingItem{{
+			Bindings: []rex.ClientKeymapArgsDefaultItemBindingItem{rex.ClientKeymapArgsDefaultItemBindingItem{
 				Keys:   []string{"cmd+e"},
 				Action: "pane.split",
 			}},
-			Removals: []rex.ClientKeymapArgsDefaultItemRemovalItem{{
+			Removals: []rex.ClientKeymapArgsDefaultItemRemovalItem{rex.ClientKeymapArgsDefaultItemRemovalItem{
 				Keys:   []string{"cmd+d"},
 				Action: new("pane.split"),
 			}},
@@ -278,7 +277,7 @@ func ExampleConn_ClientSetScript() {
 	defer client.Close()
 
 	reply, err := client.ClientSetScript(ctx, rex.ClientSetScriptArgs{
-		Scripts: []rex.ClientSetScriptArgsScriptItem{{
+		Scripts: []rex.ClientSetScriptArgsScriptItem{rex.ClientSetScriptArgsScriptItem{
 			Name:   new("init.lua"),
 			Source: "rex.bind(\"ctrl+g\", function(ctx, ev)\n  rex.session.set_label{ label = \"work\" }\n  return true\nend)\nrex.bind(\"ctrl+hoem\", \"pane.zoom\")",
 		}},
@@ -423,10 +422,10 @@ func ExampleConn_ServerAppleGrantFileAccess() {
 	defer client.Close()
 
 	reply, err := client.ServerAppleGrantFileAccess(ctx, rex.ServerAppleGrantFileAccessArgs{
-		Files: []rex.ServerAppleGrantFileAccessArgsFileItem{{
+		Files: []rex.ServerAppleGrantFileAccessArgsFileItem{rex.ServerAppleGrantFileAccessArgsFileItem{
 			Path:  "/Users/alice/project/README.md",
 			Token: new("<sandbox extension token>"),
-		}, {
+		}, rex.ServerAppleGrantFileAccessArgsFileItem{
 			Path:  "/var/folders/xy/T/TemporaryItems/Screenshot.png",
 			Token: new("<sandbox extension token>"),
 		}},
@@ -802,10 +801,10 @@ func ExampleConn_SessionCreate() {
 
 	reply, err := client.SessionCreate(ctx, rex.SessionCreateArgs{
 		Label: new("work"),
-		InitialWindows: []rex.SessionCreateArgsInitialWindowItem{{
+		InitialWindows: []rex.SessionCreateArgsInitialWindowItem{rex.SessionCreateArgsInitialWindowItem{
 			WindowLabel: new("editor"),
 			Layout: rex.Object{
-				"block": json.RawMessage(`{"flavor":"com.superlogical.terminal.shell"}`),
+				rex.LayoutBlockKey: json.RawMessage(`{"flavor":"com.superlogical.terminal.shell"}`),
 			},
 		}},
 	})
@@ -1353,7 +1352,7 @@ func ExampleConn_SessionNewLayer() {
 		SessionID: sessionID,
 		Bounds:    json.RawMessage(`[0.1,0.1,0.8,0.6]`),
 		Layout: rex.Object{
-			"block": json.RawMessage(`{"flavor":"com.superlogical.terminal.shell","label":"shell"}`),
+			rex.LayoutBlockKey: json.RawMessage(`{"flavor":"com.superlogical.terminal.shell","label":"shell"}`),
 		},
 		Focus: new(true),
 	})
@@ -1383,7 +1382,7 @@ func ExampleConn_SessionNewSplit() {
 		Direction: rex.SplitDirectionHorizontal,
 		Side:      rex.SplitSideAfter,
 		Layout: rex.Object{
-			"block": json.RawMessage(`{"flavor":"com.superlogical.terminal.shell","label":"logs"}`),
+			rex.LayoutBlockKey: json.RawMessage(`{"flavor":"com.superlogical.terminal.shell","label":"logs"}`),
 		},
 		Focus: new(true),
 	})
@@ -1411,7 +1410,7 @@ func ExampleConn_SessionNewWindow() {
 		SessionID:   sessionID,
 		WindowLabel: new("server"),
 		Layout: rex.Object{
-			"split": json.RawMessage(`{"direction":"horizontal","before":{"block":{"flavor":"com.superlogical.terminal.shell","label":"shell"}},"after":{"block":{"flavor":"com.superlogical.terminal.shell","label":"logs"}}}`),
+			rex.LayoutSplitKey: json.RawMessage(`{"direction":"horizontal","before":{"block":{"flavor":"com.superlogical.terminal.shell","label":"shell"}},"after":{"block":{"flavor":"com.superlogical.terminal.shell","label":"logs"}}}`),
 		},
 	})
 	if err != nil {
@@ -2016,9 +2015,9 @@ func ExampleConn_TerminalInput() {
 	}
 
 	reply, err := client.TerminalInput(ctx, sessionID, blockID, rex.TerminalInputArgs{
-		Parts: []rex.TerminalInputArgsPartItem{{
+		Parts: []rex.TerminalInputArgsPartItem{rex.TerminalInputArgsPartItem{
 			Paste: new("ls"),
-		}, {
+		}, rex.TerminalInputArgsPartItem{
 			Key: new("enter"),
 		}},
 	})
