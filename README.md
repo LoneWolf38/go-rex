@@ -1,5 +1,7 @@
 # go-rex
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/LoneWolf38/go-rex.svg)](https://pkg.go.dev/github.com/LoneWolf38/go-rex)
+
 Go client for Rex API revision 41 with typed wrappers for every control and block method in [API.md](API.md).
 
 ```sh
