@@ -8,7 +8,7 @@ Clients, such as Rex.app and the `rex` CLI, connect to the server to show and co
 
 This page documents the API that every client uses, so that you can write your own client, script,
 or tool. The server you fetched it from builds it from its own API, so it always matches that
-server's version. It describes API revision 41.
+server's version. It describes API revision 52.
 
 ## How Rex Is Organized
 
@@ -108,6 +108,7 @@ each one in full.
 - `server.pairing.open`: Let one new device ask to pair with the server, and get the pairing link to show it.
 - `server.pairing.reject`: Turn away the device that asked to pair.
 - `server.pairing.remove`: Unpair a device, so that it can no longer reach the server.
+- `server.plugin_restart`: Restart one of the server's block plugins.
 - `server.status`: Get the server's identity, session count, configuration, and Tailscale and pairing status.
 - `server.stop`: Shut the server down, or with if_idle, only if nothing is using it.
 - `server.tailscale.disable`: Turn off built-in Tailscale, keeping its sign-in for the next enable.
@@ -170,6 +171,8 @@ Blocks made by `com.superlogical.audio` provide these methods:
 Blocks made by `com.superlogical.fs` provide these methods:
 
 - `com.superlogical.fs.download_begin`: Find files and directories to send to the client as a tar, and return the ticket for the rex.data.bytes.v1 stream that carries it. The block writes the tar and ends its output; the stream ends with ok once all of it is sent.
+- `com.superlogical.fs.drag`: Returns what can be dragged from the cell at, for a client that is starting a drag. No items means there is nothing to drag there. Call it only on a block whose flavor sets drag.
+- `com.superlogical.fs.drop`: Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.
 - `com.superlogical.fs.upload_begin`: Prepare to receive files and directories from the client as a tar, and return the ticket for the rex.data.bytes.v1 stream that carries it. The client writes the tar and ends its input; the stream ends with ok once every file is in place.
 
 Blocks made by `com.superlogical.onboarding` provide these methods:
@@ -183,6 +186,7 @@ Blocks made by `com.superlogical.terminal` provide these methods:
 - `com.superlogical.terminal.clear`: Clear the screen and scrollback, keeping the current line at the top. It changes nothing while a full-screen program, such as an editor, is running.
 - `com.superlogical.terminal.clipboard_read`: Read text that a program in the terminal copied to the clipboard. The server keeps each copy for about a minute, so a client can read text too large to send in an event.
 - `com.superlogical.terminal.download_begin`: Open a file on the terminal's machine for download, and get a ticket for the rex.data.bytes.v1 data stream that carries its bytes from the terminal. A relative path is relative to the working directory of the terminal's foreground process. On Windows, the path of a file URL such as /C:/x is accepted as well. Only regular files can be downloaded.
+- `com.superlogical.terminal.drop`: Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.
 - `com.superlogical.terminal.format`: Get the screen and scrollback as plain text, HTML, or escape sequences. To get only part of the terminal, set area. Its from and to are each 'cursor' or a point such as {"tag": "active", "x": 0, "y": 0}. The tag 'active' counts rows from the top of the live screen, 'screen' counts from the top of the scrollback, and 'history' covers only the scrollback. While a full-screen program runs, 'active' and 'screen' both mean the program's screen. Examples: {"area": {"from": {"tag": "active", "x": 0, "y": 0}}} returns only the live screen. {"area": {"to": "cursor"}, "trim": true, "unwrap": true} returns everything up to the cursor. {"area": {"from": {"tag": "active", "x": 0, "y": 0}, "to": {"tag": "active", "x": 39, "y": 23}, "rectangle": true}} returns the left 40 columns of the live screen.
 - `com.superlogical.terminal.input`: Send text, pastes, and key presses to the terminal in one write, so no other input can land between them. A paste followed by the enter key submits the text whether or not the program has turned on bracketed paste. If any part is of a kind this server does not know, the call fails and nothing is sent.
 - `com.superlogical.terminal.input_mode`: Get how the terminal handles typed input, such as whether it is echoed. On Windows the call fails with not_found.
@@ -228,7 +232,7 @@ Within 5 seconds of opening the WebSocket, send a hello:
 ```json
 {
   "type": "hello",
-  "api_revision": 41,
+  "api_revision": 52,
   "client": {"kind": "cli", "name": "my-tool", "version": "0.1.0"}
 }
 ```
@@ -290,14 +294,14 @@ section "When the Server Closes the Connection" lists the reasons.
 ### API Revisions
 
 Each change to what clients and servers send each other, such as a new field, method, or event,
-gets a new API revision, one higher than the last. This page describes API revision 41.
-This server speaks API revisions 0 through 41. When a client
+gets a new API revision, one higher than the last. This page describes API revision 52.
+This server speaks API revisions 0 through 52. When a client
 uses an older revision, the server translates every message to and from that revision's shapes, so
 an older client keeps working with a newer server.
 
 Send the API revision your client was written for in `api_revision`. A client that leaves it out
 uses revision 0. To receive messages
-in the shapes this page shows, send 41.
+in the shapes this page shows, send 52.
 
 Send the oldest revision your client can use in `api_min_revision`. Leaving it out means 0, which
 tells the server that your client can use every revision from 0 through `api_revision`. The server
@@ -321,6 +325,7 @@ A request has these fields:
 - `id` (string, required): Any non-empty string you choose. The response carries the same id, so you can match it to this request.
 - `method` (string, required): The method to call, such as session.view.
 - `payload` (any): The method's arguments, as a JSON object. Leave it out for a method that takes none.
+- `forwarded_for` (string): The ID of the client this request is made for, when a server passes on a request from a client of its own. It need not be a client of this server. Only some methods use it. Leave it out otherwise.
 
 An `id` can be any string that isn't empty, but it must differ from the `id` of every request that
 is still waiting for its response. If it doesn't, the server closes the connection.
@@ -793,6 +798,14 @@ Events that blocks send, such as a terminal's bell, aren't listed here. Each one
 `block_event`, and `block_creator.list` lists each creator's events with a JSON Schema of their
 fields.
 
+### `block_creators_changed`
+
+Sent when the list that block_creator.list returns changes, such as when a block plugin is added or crashes. Every client receives it, including clients attached to no session. If your copy of the list has a lower generation, call block_creator.list again.
+
+Fields:
+
+- `generation` (integer, required): The number that block_creator.list now reports in generation. If your copy of the list has this number or a higher one, you already have it.
+
 ### `client_call_requested`
 
 Sent to ask the client to call a method on another server, for an action this connection started with client.action. Make the call, then answer with client.reply and the same call_id, even if the call fails.
@@ -1020,7 +1033,15 @@ Sent to every client after server.config_reload reads the configuration file aga
 Fields:
 
 - `generation` (integer, required): How many times the server has loaded its configuration file since it started, counting this load. The next client.keymap result reports the same number in config.generation, unless the server loads the file again first.
-- `hash` (string, required): The hash of the configuration file just loaded, as client.keymap reports it in config.hash. If your last client.keymap result from this server has the same hash, your keymap is unchanged.
+- `hash` (string, required): Identifies the keymap the configuration just produced, as client.keymap reports it in config.hash. If your last client.keymap result from this server has the same hash, your keymap is unchanged.
+
+### `plugins_changed`
+
+Sent when the block plugins that server.status reports change, such as when one crashes, restarts, or is added. Every client receives it, including clients that are not attached to a session. If your copy of the plugins has a lower generation, call server.status again.
+
+Fields:
+
+- `generation` (integer, required): The number that server.status now reports in plugins_generation. If your copy of the plugins has this number or a higher one, you already have it.
 
 ### `session_created`
 
@@ -1055,7 +1076,7 @@ Sent when the server's Tailscale status changes, with the complete new status. O
 
 Fields:
 
-- `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+- `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
 - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
 - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
 - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -1078,6 +1099,19 @@ Fields:
 
 - `window_id` (string): The new active window. Left out when the session has no windows.
 
+### `block_availability_changed`
+
+Sent when a block becomes unavailable, when its state, reason, or retry time changes, and when it is available again. availability is what session.view now reports for the block, and is left out once it is available. Only a plugin block, or a block the server keeps because nothing offers its flavor, sends it. This is a session event.
+
+Fields:
+
+- `block_id` (string, required): The block whose availability changed.
+- `availability` (object or null): The block's availability now, as session.view reports it. Left out when the block is available again.
+  - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+  - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+  - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+  - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+
 ### `block_closed`
 
 Sent when a block closes and leaves the session, including when the session is destroyed. API calls that name the block fail from then on, though the block may still be shutting down. This is a session event.
@@ -1088,6 +1122,7 @@ Fields:
 - `creator_name` (string): The creator that made the block, such as com.superlogical.terminal.
 - `flavor` (string): The flavor the block was made from, such as com.superlogical.terminal.shell. Left out when the block has none.
 - `label` (string): The label the block had when it closed.
+- `host` (string): The host the block ran on, as the ID of a record from hosts.list, such as host:<uuid>. Left out when the block ran on this server. The record may no longer be in hosts.list.
 - `reason` (string): Why the block closed: 'request' (a client closed the block, its layer, or its window), 'exit' (the block closed itself, as a terminal does when its program exits), or 'session' (the session was destroyed or the server stopped). Treat a value you don't know as 'request'.
 
 ### `block_created`
@@ -1100,6 +1135,10 @@ Fields:
 - `creator_name` (string): The creator that made the block, such as com.superlogical.terminal.
 - `flavor` (string): The flavor the block was made from, such as com.superlogical.terminal.shell. Left out when the block has none.
 - `label` (string): The block's label when it was created.
+- `host` (string): The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. Left out when the block runs on this server.
+- `ui` (array of strings or null): The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. This is the list when the block was created, as session.view would show it then.
+- `drag` (boolean): True if items can be dragged out of the block, as in session.view when the block was created.
+- `drop` (array of strings or null): What the block accepts when items are dropped on it, as in session.view when the block was created.
 
 ### `block_event`
 
@@ -1194,7 +1233,7 @@ Fields:
 
 ### `creator_changed`
 
-Sent when the creators available in the session change, such as when one is added. Call block_creator.list for the new list. This is a session event.
+Sent when a creator is added to the session, replaced, or removed, once for each creator. It isn't sent when a creator becomes unavailable. To keep a copy of the list that block_creator.list returns, follow block_creators_changed instead. This is a session event.
 
 Fields:
 
@@ -1366,6 +1405,9 @@ Result:
     - `title` (string, required): A short name for people to read, such as Shell.
     - `description` (string, required): A sentence about what this flavor creates.
     - `options_schema` (any): A JSON Schema for the options this flavor accepts.
+    - `ui` (array of strings or null): The kinds of user interface this flavor's blocks present, as in session.view, in the order they prefer them. 'terminal' means a block serves the terminal data stream and the methods and events a terminal renderer uses. More kinds may come later: skip a kind you don't know. Left out when the blocks present none, and by servers that predate this member.
+    - `drag` (boolean): True if items can be dragged out of this flavor's blocks, as in session.view. Left out when they can't, and by older servers.
+    - `drop` (array of strings or null): What this flavor's blocks accept when items are dropped on them, as in session.view: kinds of item such as file, and media types such as text/plain. Left out when they accept no drops, and by older servers.
   - `api` (object, required): The methods and events that this creator's blocks provide.
     - `events` (object): The block events, by name. Each value is a JSON Schema for the event's fields.
     - `methods` (map of string to object): The block methods, by short name.
@@ -1381,6 +1423,13 @@ Result:
         - `args` (any): The fixed arguments the method is called with when the action runs. Left out when there are none.
         - `repeats` (boolean): True if holding the key down should run the action again, as holding an arrow key does.
   - `features` (array of strings or null): Optional features the creator supports. Ignore names you don't know. No names are defined yet.
+  - `plugin` (string): The block plugin that offers this creator, as rex.plugin names it in the configuration file. Left out for a creator built into Rex.
+  - `availability` (object or null): Why this creator can't make blocks right now, in the same words as a block's availability, such as plugin_crashed with the time of the next retry. Creating a block from it fails with block_unavailable until then. Left out when it can make blocks.
+    - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+    - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+    - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+    - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+- `generation` (integer): Identifies this version of the list. It starts at zero when the server starts and goes up each time the list changes. If a block_creators_changed event carries a higher number, call block_creator.list again. Left out when it is zero.
 
 Notes:
 
@@ -1388,6 +1437,8 @@ Notes:
 - To create a block, pass a flavor's `flavor` to `session.new_block` or in the `block` of a layout, with `options` that match its `options_schema`.
 - `api.methods` lists the methods that every block from the creator provides. Call one as `<creator>.<method>`, such as `com.superlogical.terminal.title`, with `session_id`, `block_id`, and its arguments under `args`.
 - A method's `actions` are things a person can do with a block, such as choosing an item in Rex.app's command palette or pressing a key. Performing one calls the method with the action's `args`, which are fixed values, not a schema like the `args` that `client.keymap` lists for an action.
+- A creator that a block plugin offers names it in `plugin`. While the plugin is down, the creator stays listed with an `availability` that says why, such as `plugin_crashed`, and creating a block from it fails with `block_unavailable`. A creator built into Rex has neither.
+- The list can change while the server runs. Every connected client then receives a `block_creators_changed` event with the new `generation`. Call this method again when that number is higher than the one you have, and after every reconnect.
 
 Example result:
 
@@ -1714,7 +1765,7 @@ Result:
   - `exists` (boolean, required): True if the file existed when the server last read it.
   - `generation` (integer, required): How many times the server has loaded its configuration file since it started, counting from 1. It goes up even when the file didn't change, so compare hash and instance_id, not this, to tell whether a keymap you kept is current.
   - `instance_id` (string, required): The ID of the server process, as server.status reports it. A new value means the server restarted, so send your client.set_script scripts again.
-  - `hash` (string, required): The SHA-256 of the configuration file and the modules it requires while it loads, in lowercase hexadecimal. Empty if there's no file or it couldn't be read.
+  - `hash` (string, required): Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file.
 
 Notes:
 
@@ -2107,6 +2158,7 @@ Arguments:
 - `block_id` (string, required): The block that provides the data.
 - `data_ref_id` (string, required): Which of the block's data sources to open, such as terminal.
 - `subprotocol` (string): The subprotocol the data connection will use, such as rex.data.terminal.v1. If set, the ticket works only on a connection that uses it.
+- `channel_nonce` (string): The channel nonce the data connection will have, as a decimal number from 1 to 18446744073709551615. Leave it out and the server picks one. A server that passes the stream on to a client of its own sends that client's nonce.
 
 Result:
 
@@ -2754,6 +2806,39 @@ Example result:
 }
 ```
 
+### `server.plugin_restart`
+
+Restart one of the server's block plugins.
+
+Arguments:
+
+- `name` (string, required): The plugin's name, as server.status lists it in plugins.
+
+Result:
+
+An empty object, `{}`.
+
+Notes:
+
+- `name` is the plugin's name, as `server.status` lists it in `plugins`.
+- The call returns once the restart has begun. The plugin's blocks are saved first, stay in their panes during the restart, and come back when the plugin is running again. Every client receives `plugins_changed` as the plugin's state changes.
+- It works in any state. A plugin that crashed, gave up, or exited starts at once with its crash count cleared. If a new version of its program is waiting, the new version starts.
+- Only a caller on the server's machine can call it. Other callers get status 403.
+- Errors: `plugin_not_found` if no plugin has the name, `plugin_disabled` if the configuration file disables it, and `plugins_not_running` while the server is starting or stopping.
+- The server accepts this method only over its local Unix socket, or its named pipe on Windows. Over any other connection, such as TCP or Tailscale, the call fails with status 403.
+
+Example arguments:
+
+```json
+{"name": "notes"}
+```
+
+Example result:
+
+```json
+{}
+```
+
 ### `server.status`
 
 Get the server's identity, session count, configuration, and Tailscale and pairing status.
@@ -2771,7 +2856,7 @@ Result:
 - `exit_empty` (boolean, required): True if the server stops on its own soon after its last session and last connection close.
 - `session_count` (integer, required): How many sessions the server has.
 - `tailscale` (object): The status of built-in Tailscale. Present only when the server can run it.
-  - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+  - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
   - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
   - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
   - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -2803,7 +2888,7 @@ Result:
 - `api_min_revision` (integer): The oldest revision of the API the server supports. Left out when it is 0.
 - `config` (object, required): The configuration file the server loaded most recently. Always present, even when there is no file.
   - `generation` (integer, required): How many times the server has loaded its configuration file since it started, counting from 1. It goes up on every load, even one that fails.
-  - `hash` (string, required): The SHA-256 of the configuration file and the modules it requires while it loads, in lowercase hexadecimal. Empty if there's no file or it couldn't be read.
+  - `hash` (string, required): Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file.
 - `listeners` (array of objects or null): Each endpoint the server accepts connections on, primary first. Servers older than API revision 12 leave it out. Doesn't include built-in Tailscale, which the tailscale member describes.
   - `endpoint` (string, required): The endpoint the listener was configured with, such as unix:///run/rex.sock, 127.0.0.1:7297, or tailnet://:7297.
   - `addresses` (array of strings or null): The addresses the listener is bound to, such as a socket path or 127.0.0.1:54321. They show the port that an endpoint like 127.0.0.1:0 got. Left out when the server can't tell.
@@ -2846,6 +2931,23 @@ Result:
     - `store` (string): Where the policy that turned the item off is stored. Sent only to callers on the server's Unix socket or named pipe.
     - `reason` (string): A sentence that says why the item is off, to show to a person.
   - `restart_required` (array of objects or null): What the server still serves that the policy now turns off. The server turns these off only when it restarts. Left out when no restart is needed. It has the same fields as `device_policy.disabled`.
+- `plugins` (array of objects or null): Each block plugin the server runs, in the order the configuration file declares them, then each removed plugin that still has blocks. Left out when there are none.
+  - `name` (string, required): The plugin's name, as rex.plugin declares it in the configuration file.
+  - `availability` (object or null): Why the plugin can't run blocks right now, in the same words as its creators' and blocks' availability, such as plugin_crashed with the time of the next start. Left out while the plugin runs.
+    - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+    - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+    - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+    - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+  - `pid` (integer): The process ID of the plugin's program. Left out while no process runs.
+  - `version` (string): The version the plugin reported when it last started. The text comes from the plugin. One line of at most 256 bytes. Left out until the plugin has started once.
+  - `restarts` (integer): How many times the server started the plugin again after its first start, for any reason. Left out when zero.
+  - `last_error` (object or null): The most recent problem with the plugin, such as a crash. Kept after the plugin runs again. Left out if nothing has gone wrong.
+    - `message` (string, required): The problem, in a sentence the server writes, such as 'the plugin crashed (exit status 1)'. Never contains text from the plugin.
+    - `plugin_message` (string): The plugin's own explanation, such as why it rejected its settings. The text comes from the plugin. One line of at most 256 bytes. Left out when the plugin gave none.
+    - `at` (string): When the problem happened, as an RFC 3339 timestamp.
+  - `creators` (array of strings or null): The names of the plugin's block creators that sessions can use, sorted. Left out when there are none.
+  - `update_pending` (boolean): True if the plugin's program changed on disk since the plugin started. The new version runs after the next restart. Left out when false.
+- `plugins_generation` (integer): Identifies this version of plugins. It starts at zero when the server starts and goes up each time plugins changes. If a plugins_changed event carries a higher number, call server.status again. Left out when it is zero.
 
 Notes:
 
@@ -2948,7 +3050,7 @@ None.
 Result:
 
 - `tailscale` (object, required): The status of built-in Tailscale after the call.
-  - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+  - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
   - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
   - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
   - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -2998,7 +3100,7 @@ Arguments:
 Result:
 
 - `tailscale` (object, required): The status of built-in Tailscale after the call.
-  - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+  - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
   - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
   - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
   - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -3061,7 +3163,7 @@ None.
 Result:
 
 - `tailscale` (object, required): The status of built-in Tailscale after the call. auth_url holds the sign-in link if it is ready.
-  - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+  - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
   - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
   - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
   - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -3111,7 +3213,7 @@ None.
 Result:
 
 - `tailscale` (object, required): The status of built-in Tailscale after the call.
-  - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+  - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
   - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
   - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
   - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -3156,7 +3258,7 @@ Arguments:
 Result:
 
 - `tailscale` (object, required): The status of built-in Tailscale after the call. dns_name may still show the old name.
-  - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+  - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
   - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
   - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
   - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -3326,7 +3428,16 @@ Result:
         - `creator_name` (string): The creator that made the block, such as com.superlogical.terminal.
         - `flavor` (string): The flavor the block was made from, such as com.superlogical.terminal.shell.
         - `host_id` (string): Identifies the machine and account the block runs as. If it equals your local server's host_id, the block sees the same files you do. Otherwise treat the block as remote.
+        - `host` (string or null): The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is the host the block was created with. Left out when the block runs on this server.
         - `owner` (string or null): The client that owns the block. Left out when the block has no owner.
+        - `availability` (object or null): Why the block can't take calls or input right now, with a reason and a retry time. Left out when the block is available. Show the block in its place either way.
+          - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+          - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+          - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+          - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+        - `ui` (array of strings or null): The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. A block may list different kinds after block_availability_changed says it is available again, so read it again then.
+        - `drag` (boolean): True if items can be dragged out of the block. Call its drag method at the cell where a drag starts. Left out when they can't, and by older servers. Read it again after block_availability_changed.
+        - `drop` (array of strings or null): What the block accepts when items are dropped on it with its drop method. An entry without a slash is a kind of item, such as file or directory. An entry with a slash is a media type, such as text/plain. Skip entries you don't recognize. Left out when the block accepts no drops, and by older servers. Read it again after block_availability_changed.
 
 Notes:
 
@@ -3455,7 +3566,7 @@ Result:
   - `exit_empty` (boolean, required): True if the server stops on its own soon after its last session and last connection close.
   - `session_count` (integer, required): How many sessions the server has.
   - `tailscale` (object): The status of built-in Tailscale. Present only when the server can run it.
-    - `error` (string): Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+    - `error` (string): A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
     - `state` (string, required): 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'.
     - `dns_name` (string): The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known.
     - `auth_url` (string): The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link.
@@ -3487,7 +3598,7 @@ Result:
   - `api_min_revision` (integer): The oldest revision of the API the server supports. Left out when it is 0.
   - `config` (object, required): The configuration file the server loaded most recently. Always present, even when there is no file.
     - `generation` (integer, required): How many times the server has loaded its configuration file since it started, counting from 1. It goes up on every load, even one that fails.
-    - `hash` (string, required): The SHA-256 of the configuration file and the modules it requires while it loads, in lowercase hexadecimal. Empty if there's no file or it couldn't be read.
+    - `hash` (string, required): Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file.
   - `listeners` (array of objects or null): Each endpoint the server accepts connections on, primary first. Servers older than API revision 12 leave it out. Doesn't include built-in Tailscale, which the tailscale member describes.
     - `endpoint` (string, required): The endpoint the listener was configured with, such as unix:///run/rex.sock, 127.0.0.1:7297, or tailnet://:7297.
     - `addresses` (array of strings or null): The addresses the listener is bound to, such as a socket path or 127.0.0.1:54321. They show the port that an endpoint like 127.0.0.1:0 got. Left out when the server can't tell.
@@ -3530,6 +3641,23 @@ Result:
       - `store` (string): Where the policy that turned the item off is stored. Sent only to callers on the server's Unix socket or named pipe.
       - `reason` (string): A sentence that says why the item is off, to show to a person.
     - `restart_required` (array of objects or null): What the server still serves that the policy now turns off. The server turns these off only when it restarts. Left out when no restart is needed. It has the same fields as `server_status.device_policy.disabled`.
+  - `plugins` (array of objects or null): Each block plugin the server runs, in the order the configuration file declares them, then each removed plugin that still has blocks. Left out when there are none.
+    - `name` (string, required): The plugin's name, as rex.plugin declares it in the configuration file.
+    - `availability` (object or null): Why the plugin can't run blocks right now, in the same words as its creators' and blocks' availability, such as plugin_crashed with the time of the next start. Left out while the plugin runs.
+      - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+      - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+      - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+      - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+    - `pid` (integer): The process ID of the plugin's program. Left out while no process runs.
+    - `version` (string): The version the plugin reported when it last started. The text comes from the plugin. One line of at most 256 bytes. Left out until the plugin has started once.
+    - `restarts` (integer): How many times the server started the plugin again after its first start, for any reason. Left out when zero.
+    - `last_error` (object or null): The most recent problem with the plugin, such as a crash. Kept after the plugin runs again. Left out if nothing has gone wrong.
+      - `message` (string, required): The problem, in a sentence the server writes, such as 'the plugin crashed (exit status 1)'. Never contains text from the plugin.
+      - `plugin_message` (string): The plugin's own explanation, such as why it rejected its settings. The text comes from the plugin. One line of at most 256 bytes. Left out when the plugin gave none.
+      - `at` (string): When the problem happened, as an RFC 3339 timestamp.
+    - `creators` (array of strings or null): The names of the plugin's block creators that sessions can use, sorted. Left out when there are none.
+    - `update_pending` (boolean): True if the plugin's program changed on disk since the plugin started. The new version runs after the next restart. Left out when false.
+  - `plugins_generation` (integer): Identifies this version of plugins. It starts at zero when the server starts and goes up each time plugins changes. If a plugins_changed event carries a higher number, call server.status again. Left out when it is zero.
 - `attach_all` (object, required): What session.attach_all returns: every session on the server when this connection started receiving events.
   - `sessions` (array of objects or null, required): Every session on the server when this connection started receiving events.
     - `session_id` (string, required): The session's ID.
@@ -3569,7 +3697,12 @@ Result:
           - `creator_name` (string): The creator that made the block, such as com.superlogical.terminal.
           - `flavor` (string): The flavor the block was made from, such as com.superlogical.terminal.shell.
           - `host_id` (string): Identifies the machine and account the block runs as. If it equals your local server's host_id, the block sees the same files you do. Otherwise treat the block as remote.
+          - `host` (string or null): The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is the host the block was created with. Left out when the block runs on this server.
           - `owner` (string or null): The client that owns the block. Left out when the block has no owner.
+          - `availability` (object or null): Why the block can't take calls or input right now, with a reason and a retry time. Left out when the block is available. Show the block in its place either way. It has the same fields as `server_status.plugins.availability`.
+          - `ui` (array of strings or null): The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. A block may list different kinds after block_availability_changed says it is available again, so read it again then.
+          - `drag` (boolean): True if items can be dragged out of the block. Call its drag method at the cell where a drag starts. Left out when they can't, and by older servers. Read it again after block_availability_changed.
+          - `drop` (array of strings or null): What the block accepts when items are dropped on it with its drop method. An entry without a slash is a kind of item, such as file or directory. An entry with a slash is a media type, such as text/plain. Skip entries you don't recognize. Left out when the block accepts no drops, and by older servers. Read it again after block_availability_changed.
 - `attached_sessions` (array of objects or null): The sessions attached from attach_session_ids, in the order requested. Sessions that don't exist are left out, and so may be sessions that are being destroyed.
   - `session` (object, required): The session's entry from attach_all.
     - `session_id` (string, required): The session's ID.
@@ -3831,7 +3964,16 @@ Result:
   - `placement` (string, required): Whether the block is in a window: 'placed' or 'detached'. Treat a value you don't know as 'detached'.
   - `window_id` (string or null): The window the block is in. Left out when the block is detached.
   - `layer_id` (string or null): The layer the block is in, as session.view and session.set_layer_state name it. Left out when the block is detached.
+  - `host` (string or null): The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is the host the block was created with. Left out when the block runs on this server.
   - `owner` (string or null): The client that owns the block. Left out when the block has no owner.
+  - `availability` (object or null): Why the block can't take calls or input right now, as in session.view. Left out when the block is available.
+    - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+    - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+    - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+    - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+  - `ui` (array of strings or null): The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. A block may list different kinds after block_availability_changed says it is available again, so read it again then.
+  - `drag` (boolean): True if items can be dragged out of the block, as in session.view.
+  - `drop` (array of strings or null): What the block accepts when items are dropped on it, as in session.view.
 - `api` (object): The methods and events the block provides.
   - `events` (object): The block events, by name. Each value is a JSON Schema for the event's fields.
   - `methods` (map of string to object): The block methods, by short name.
@@ -4162,7 +4304,9 @@ Result:
 
 Notes:
 
-- The search starts at the focused block of the active window. It covers every block in that window, floating layers included, by where each appears on screen. When two blocks are equally close, the one in front wins.
+- The search starts at the focused block of the active window. It covers every block in that window, floating layers included, by where each appears on screen.
+- Focus moves to the nearest block that borders the focused block on that side. A block that only meets it at a corner doesn't count. With floating layers, a block can lie that way without bordering the focused block. Focus moves to such a block only when no block borders that side.
+- When several blocks border that side, such as two blocks side by side above one wide block, the one the caller focused most recently wins. Moving down and back up returns to the block the caller started from, even if another user moved focus in between. The server keeps this history for each user. If the caller has focused none of those blocks, the one closest to the focused block's top-left corner wins. Between blocks that are still tied, the one in front wins.
 - If no block lies in `direction`, focus doesn't change and the call still succeeds. Moving focus ends a zoom as `session.focus_block` describes.
 - If the session doesn't exist, the call fails with `session_not_found`. If the session has no windows, it fails with `conflict`.
 
@@ -4439,7 +4583,16 @@ Result:
   - `placement` (string, required): Whether the block is in a window: 'placed' or 'detached'. Treat a value you don't know as 'detached'.
   - `window_id` (string or null): The window the block is in. Left out when the block is detached.
   - `layer_id` (string or null): The layer the block is in, as session.view and session.set_layer_state name it. Left out when the block is detached.
+  - `host` (string or null): The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is the host the block was created with. Left out when the block runs on this server.
   - `owner` (string or null): The client that owns the block. Left out when the block has no owner.
+  - `availability` (object or null): Why the block can't take calls or input right now, as in session.view. Left out when the block is available.
+    - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+    - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+    - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+    - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+  - `ui` (array of strings or null): The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. A block may list different kinds after block_availability_changed says it is available again, so read it again then.
+  - `drag` (boolean): True if items can be dragged out of the block, as in session.view.
+  - `drop` (array of strings or null): What the block accepts when items are dropped on it, as in session.view.
 
 Notes:
 
@@ -4735,6 +4888,7 @@ Arguments:
 - `flavor` (string, required): The flavor of block to create, such as com.superlogical.terminal.shell. block_creator.list lists them.
 - `options` (any): Settings for the block's creator, in the shape of the flavor's options_schema from block_creator.list.
 - `label` (string): The block's label, up to 128 characters. Defaults to the flavor's short name, such as shell.
+- `host` (string or null): The host to run the block on, as the ID of a record from hosts.list, such as host:<uuid>. Leave it out to run the block on this server. The block appears in this session, and the host's server runs it.
 - `idempotency_key` (string): A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response.
 
 Result:
@@ -5427,7 +5581,16 @@ Result:
       - `creator_name` (string): The creator that made the block, such as com.superlogical.terminal.
       - `flavor` (string): The flavor the block was made from, such as com.superlogical.terminal.shell.
       - `host_id` (string): Identifies the machine and account the block runs as. If it equals your local server's host_id, the block sees the same files you do. Otherwise treat the block as remote.
+      - `host` (string or null): The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is the host the block was created with. Left out when the block runs on this server.
       - `owner` (string or null): The client that owns the block. Left out when the block has no owner.
+      - `availability` (object or null): Why the block can't take calls or input right now, with a reason and a retry time. Left out when the block is available. Show the block in its place either way.
+        - `state` (string, required): What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'.
+        - `reason` (string, required): A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message.
+        - `message` (string): The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out.
+        - `retry_at` (string): When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set.
+      - `ui` (array of strings or null): The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. A block may list different kinds after block_availability_changed says it is available again, so read it again then.
+      - `drag` (boolean): True if items can be dragged out of the block. Call its drag method at the cell where a drag starts. Left out when they can't, and by older servers. Read it again after block_availability_changed.
+      - `drop` (array of strings or null): What the block accepts when items are dropped on it with its drop method. An entry without a slash is a kind of item, such as file or directory. An entry with a slash is a media type, such as text/plain. Skip entries you don't recognize. Left out when the block accepts no drops, and by older servers. Read it again after block_availability_changed.
 
 Notes:
 
@@ -5784,6 +5947,7 @@ and its own arguments under `args`, as "Calling Block Methods" above describes.
 
 This creator makes blocks of these flavors:
 
+- `com.superlogical.fs.browser`
 - `com.superlogical.fs.fs`
 
 ### `com.superlogical.fs.download_begin`
@@ -5807,6 +5971,59 @@ Result:
 Notes:
 
 - Call it as `com.superlogical.fs.download_begin` with `session_id`, `block_id`, and this method's own arguments under `args`.
+
+### `com.superlogical.fs.drag`
+
+Returns what can be dragged from the cell at, for a client that is starting a drag. No items means there is nothing to drag there. Call it only on a block whose flavor sets drag.
+
+Arguments under `args`:
+
+- `at` (object): The cell where the drag starts, counted as in a mouse event.
+  - `x` (integer, required): The column, counting from 0 at the block's left edge.
+  - `y` (integer, required): The row, counting from 0 at the block's top edge.
+
+Result:
+
+- `items` (array of objects or null): The things that can be dragged from the cell. Left out when there is nothing to drag there. That is not an error.
+  - `kind` (string, required): What the item is: file, directory or data. Treat any other value as data.
+  - `name` (string): A single file name, such as report.pdf, never a path. Left out for data with no name.
+  - `mime` (string): The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known.
+  - `size` (integer or null): The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0.
+  - `path` (string): The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint.
+  - `data` (string): Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.
+  - `ref` (string): A data ref on the source block that serves the item's content. Never forward it to the target.
+
+Notes:
+
+- Call it as `com.superlogical.fs.drag` with `session_id`, `block_id`, and this method's own arguments under `args`.
+
+### `com.superlogical.fs.drop`
+
+Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.
+
+Arguments under `args`:
+
+- `at` (object or null): The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no position, as for a paste or a picked attachment. A drop with no position is not a drop on the top left cell.
+  - `x` (integer, required): The column, counting from 0 at the block's left edge.
+  - `y` (integer, required): The row, counting from 0 at the block's top edge.
+- `items` (array of objects or null): The dropped items, from a source block's drag output or from the client's own machine. Include path only when the target block has the same host_id as the machine that holds the item. Never include ref.
+  - `kind` (string, required): What the item is: file, directory or data. Treat any other value as data.
+  - `name` (string): A single file name, such as report.pdf, never a path. Left out for data with no name.
+  - `mime` (string): The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known.
+  - `size` (integer or null): The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0.
+  - `path` (string): The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint.
+  - `data` (string): Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.
+  - `ref` (string): A data ref on the source block that serves the item's content. Never forward it to the target.
+
+Result:
+
+- `send` (array of objects or null): The items whose content the target wants, each with the data ref to send it to. Left out when the target needs nothing more.
+  - `item` (integer, required): The index of the item in the drop input's items.
+  - `ref` (string, required): The data ref on the target block to send the item's content to.
+
+Notes:
+
+- Call it as `com.superlogical.fs.drop` with `session_id`, `block_id`, and this method's own arguments under `args`.
 
 ### `com.superlogical.fs.upload_begin`
 
@@ -5968,6 +6185,34 @@ Result:
 Notes:
 
 - Call it as `com.superlogical.terminal.download_begin` with `session_id`, `block_id`, and this method's own arguments under `args`.
+
+### `com.superlogical.terminal.drop`
+
+Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.
+
+Arguments under `args`:
+
+- `at` (object or null): The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no position, as for a paste or a picked attachment. A drop with no position is not a drop on the top left cell.
+  - `x` (integer, required): The column, counting from 0 at the block's left edge.
+  - `y` (integer, required): The row, counting from 0 at the block's top edge.
+- `items` (array of objects or null): The dropped items, from a source block's drag output or from the client's own machine. Include path only when the target block has the same host_id as the machine that holds the item. Never include ref.
+  - `kind` (string, required): What the item is: file, directory or data. Treat any other value as data.
+  - `name` (string): A single file name, such as report.pdf, never a path. Left out for data with no name.
+  - `mime` (string): The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known.
+  - `size` (integer or null): The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0.
+  - `path` (string): The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint.
+  - `data` (string): Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.
+  - `ref` (string): A data ref on the source block that serves the item's content. Never forward it to the target.
+
+Result:
+
+- `send` (array of objects or null): The items whose content the target wants, each with the data ref to send it to. Left out when the target needs nothing more.
+  - `item` (integer, required): The index of the item in the drop input's items.
+  - `ref` (string, required): The data ref on the target block to send the item's content to.
+
+Notes:
+
+- Call it as `com.superlogical.terminal.drop` with `session_id`, `block_id`, and this method's own arguments under `args`.
 
 ### `com.superlogical.terminal.format`
 

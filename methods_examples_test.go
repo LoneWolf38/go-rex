@@ -549,6 +549,23 @@ func ExampleConn_ServerPairingRemove() {
 	fmt.Println(reply.Result.Pairing.State)
 }
 
+func ExampleConn_ServerPluginRestart() {
+	ctx := context.Background()
+	client, err := rex.New(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	reply, err := client.ServerPluginRestart(ctx, rex.ServerPluginRestartArgs{
+		Name: "notes",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(reply.Seq)
+}
+
 func ExampleConn_ServerStatus() {
 	ctx := context.Background()
 	client, err := rex.New(ctx)
@@ -1806,6 +1823,65 @@ func ExampleConn_FSDownloadBegin() {
 	fmt.Println(reply.Result.ExpiresInMs)
 }
 
+func ExampleConn_FSDrag() {
+	ctx := context.Background()
+	client, err := rex.New(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	// Use IDs from your Rex session and block.
+	sessionID := "session:<uuid>"
+	blockID := "block:<uuid>"
+	if _, err := client.SessionAttach(ctx, rex.SessionAttachArgs{SessionID: sessionID}); err != nil {
+		log.Fatal(err)
+	}
+
+	reply, err := client.FSDrag(ctx, sessionID, blockID, rex.FSDragArgs{
+		At: &rex.FSDragArgsAt{
+			X: 0,
+			Y: 0,
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(reply.Seq)
+}
+
+func ExampleConn_FSDrop() {
+	ctx := context.Background()
+	client, err := rex.New(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	// Use IDs from your Rex session and block.
+	sessionID := "session:<uuid>"
+	blockID := "block:<uuid>"
+	if _, err := client.SessionAttach(ctx, rex.SessionAttachArgs{SessionID: sessionID}); err != nil {
+		log.Fatal(err)
+	}
+
+	reply, err := client.FSDrop(ctx, sessionID, blockID, rex.FSDropArgs{
+		At: &rex.FSDragArgsAt{
+			X: 0,
+			Y: 0,
+		},
+		Items: []rex.FSDropArgsItemItem{rex.FSDropArgsItemItem{
+			Kind: "data",
+			Name: new("hello.txt"),
+			Data: new("aGVsbG8K"),
+		}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(reply.Seq)
+}
+
 func ExampleConn_FSUploadBegin() {
 	ctx := context.Background()
 	client, err := rex.New(ctx)
@@ -1972,6 +2048,34 @@ func ExampleConn_TerminalDownloadBegin() {
 		log.Fatal(err)
 	}
 	fmt.Println(reply.Result.Path)
+}
+
+func ExampleConn_TerminalDrop() {
+	ctx := context.Background()
+	client, err := rex.New(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	// Use IDs from your Rex session and block.
+	sessionID := "session:<uuid>"
+	blockID := "block:<uuid>"
+	if _, err := client.SessionAttach(ctx, rex.SessionAttachArgs{SessionID: sessionID}); err != nil {
+		log.Fatal(err)
+	}
+
+	reply, err := client.TerminalDrop(ctx, sessionID, blockID, rex.TerminalDropArgs{
+		Items: []rex.FSDropArgsItemItem{rex.FSDropArgsItemItem{
+			Kind: "data",
+			Name: new("hello.txt"),
+			Data: new("aGVsbG8K"),
+		}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(reply.Seq)
 }
 
 func ExampleConn_TerminalFormat() {

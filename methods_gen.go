@@ -190,6 +190,7 @@ const (
 // Rex event types carried by [EventPayload].
 const (
 	EventTypeSessionEvent              = "session_event"
+	EventTypeBlockCreatorsChanged      = "block_creators_changed"
 	EventTypeClientCallRequested       = "client_call_requested"
 	EventTypeClientChanged             = "client_changed"
 	EventTypeClientJoined              = "client_joined"
@@ -202,11 +203,13 @@ const (
 	EventTypeEventDropped              = "event_dropped"
 	EventTypeHostsChanged              = "hosts_changed"
 	EventTypeKeymapChanged             = "keymap_changed"
+	EventTypePluginsChanged            = "plugins_changed"
 	EventTypeSessionCreated            = "session_created"
 	EventTypeSessionDestroyed          = "session_destroyed"
 	EventTypeSessionMoved              = "session_moved"
 	EventTypeTailscaleStatusChanged    = "tailscale_status_changed"
 	EventTypeActiveWindowChanged       = "active_window_changed"
+	EventTypeBlockAvailabilityChanged  = "block_availability_changed"
 	EventTypeBlockClosed               = "block_closed"
 	EventTypeBlockCreated              = "block_created"
 	EventTypeBlockEvent                = "block_event"
@@ -567,6 +570,18 @@ func (c *Conn) ServerPairingReject(ctx context.Context, args ServerPairingReject
 func (c *Conn) ServerPairingRemove(ctx context.Context, args ServerPairingRemoveArgs) (ServerPairingRemoveReply, error) {
 	var reply ServerPairingRemoveReply
 	seq, err := c.callInto(ctx, "server.pairing.remove", args, &reply.Result)
+	reply.Seq = seq
+	return reply, err
+}
+
+// ServerPluginRestart calls server.plugin_restart. Restart one of the server's block plugins.
+//
+// See [ServerPluginRestartArgs] for argument fields and defaults.
+//
+// Returns an [EmptyReply] with the response's event sequence.
+func (c *Conn) ServerPluginRestart(ctx context.Context, args ServerPluginRestartArgs) (EmptyReply, error) {
+	var reply EmptyReply
+	seq, err := c.callInto(ctx, "server.plugin_restart", args, &reply.Result)
 	reply.Seq = seq
 	return reply, err
 }
@@ -1327,6 +1342,37 @@ func (c *Conn) FSDownloadBegin(ctx context.Context, sessionID, blockID string, a
 	return reply, err
 }
 
+// FSDrag calls com.superlogical.fs.drag. Returns what can be dragged from the cell at, for a
+// client that is starting a drag. No items means there is nothing to drag there. Call it only on a
+// block whose flavor sets drag.
+//
+// Pass the session ID and the block ID. See [Conn.SessionAttach] for session access.
+// See [FSDragArgs] for argument fields and defaults.
+//
+// Returns a [FSDragReply] containing the [FSDragResult] and the response's event sequence.
+func (c *Conn) FSDrag(ctx context.Context, sessionID, blockID string, args FSDragArgs) (FSDragReply, error) {
+	var reply FSDragReply
+	seq, err := c.callBlockInto(ctx, "com.superlogical.fs.drag", sessionID, blockID, args, &reply.Result)
+	reply.Seq = seq
+	return reply, err
+}
+
+// FSDrop calls com.superlogical.fs.drop. Tells the block that items were dropped on the cell at.
+// Leave at out for a drop with no position, such as a paste. The output is empty when the block
+// needs nothing more. An error with the code refused means the block declined the items, and its
+// message says why. Call it only on a block whose flavor lists drop.
+//
+// Pass the session ID and the block ID. See [Conn.SessionAttach] for session access.
+// See [FSDropArgs] for argument fields and defaults.
+//
+// Returns a [FSDropReply] containing the [FSDropResult] and the response's event sequence.
+func (c *Conn) FSDrop(ctx context.Context, sessionID, blockID string, args FSDropArgs) (FSDropReply, error) {
+	var reply FSDropReply
+	seq, err := c.callBlockInto(ctx, "com.superlogical.fs.drop", sessionID, blockID, args, &reply.Result)
+	reply.Seq = seq
+	return reply, err
+}
+
 // FSUploadBegin calls com.superlogical.fs.upload_begin. Prepare to receive files and directories
 // from the client as a tar, and return the ticket for the rex.data.bytes.v1 stream that carries
 // it. The client writes the tar and ends its input; the stream ends with ok once every file is in
@@ -1432,6 +1478,23 @@ func (c *Conn) TerminalClipboardRead(ctx context.Context, sessionID, blockID str
 func (c *Conn) TerminalDownloadBegin(ctx context.Context, sessionID, blockID string, args TerminalDownloadBeginArgs) (TerminalDownloadBeginReply, error) {
 	var reply TerminalDownloadBeginReply
 	seq, err := c.callBlockInto(ctx, "com.superlogical.terminal.download_begin", sessionID, blockID, args, &reply.Result)
+	reply.Seq = seq
+	return reply, err
+}
+
+// TerminalDrop calls com.superlogical.terminal.drop. Tells the block that items were dropped on
+// the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when
+// the block needs nothing more. An error with the code refused means the block declined the items,
+// and its message says why. Call it only on a block whose flavor lists drop.
+//
+// Pass the session ID and the block ID. See [Conn.SessionAttach] for session access.
+// See [TerminalDropArgs] for argument fields and defaults.
+//
+// Returns a [TerminalDropReply] containing the [TerminalDropResult] and the response's event
+// sequence.
+func (c *Conn) TerminalDrop(ctx context.Context, sessionID, blockID string, args TerminalDropArgs) (TerminalDropReply, error) {
+	var reply TerminalDropReply
+	seq, err := c.callBlockInto(ctx, "com.superlogical.terminal.drop", sessionID, blockID, args, &reply.Result)
 	reply.Seq = seq
 	return reply, err
 }
@@ -1804,6 +1867,10 @@ type BlockEventArgsEvent struct {
 type BlockCreatorListResult struct {
 	// Every creator available, with its flavors and the API its blocks provide.
 	Creators []BlockCreatorListResultCreatorItem `json:"creators"`
+	// Identifies this version of the list. It starts at zero when the server starts and goes up each
+	// time the list changes. If a block_creators_changed event carries a higher number, call
+	// block_creator.list again. Left out when it is zero.
+	Generation *int64 `json:"generation,omitempty"`
 }
 
 type BlockCreatorListResultCreatorItem struct {
@@ -1822,6 +1889,13 @@ type BlockCreatorListResultCreatorItem struct {
 	API BlockCreatorListResultCreatorItemAPI `json:"api"`
 	// Optional features the creator supports. Ignore names you don't know. No names are defined yet.
 	Features []string `json:"features,omitempty"`
+	// The block plugin that offers this creator, as rex.plugin names it in the configuration file.
+	// Left out for a creator built into Rex.
+	Plugin *string `json:"plugin,omitempty"`
+	// Why this creator can't make blocks right now, in the same words as a block's availability, such
+	// as plugin_crashed with the time of the next retry. Creating a block from it fails with
+	// block_unavailable until then. Left out when it can make blocks.
+	Availability *BlockCreatorListResultCreatorItemAvailability `json:"availability,omitempty"`
 }
 
 type BlockCreatorListResultCreatorItemFlavorItem struct {
@@ -1836,6 +1910,18 @@ type BlockCreatorListResultCreatorItemFlavorItem struct {
 	Description string `json:"description"`
 	// A JSON Schema for the options this flavor accepts.
 	OptionsSchema json.RawMessage `json:"options_schema,omitempty"`
+	// The kinds of user interface this flavor's blocks present, as in session.view, in the order they
+	// prefer them. 'terminal' means a block serves the terminal data stream and the methods and events
+	// a terminal renderer uses. More kinds may come later: skip a kind you don't know. Left out when
+	// the blocks present none, and by servers that predate this member.
+	UI []string `json:"ui,omitempty"`
+	// True if items can be dragged out of this flavor's blocks, as in session.view. Left out when they
+	// can't, and by older servers.
+	Drag *bool `json:"drag,omitempty"`
+	// What this flavor's blocks accept when items are dropped on them, as in session.view: kinds of
+	// item such as file, and media types such as text/plain. Left out when they accept no drops, and
+	// by older servers.
+	Drop []string `json:"drop,omitempty"`
 }
 
 type BlockCreatorListResultCreatorItemAPI struct {
@@ -1843,6 +1929,21 @@ type BlockCreatorListResultCreatorItemAPI struct {
 	Events Object `json:"events,omitempty"`
 	// The block methods, by short name.
 	Methods map[string]Object `json:"methods,omitempty"`
+}
+
+type BlockCreatorListResultCreatorItemAvailability struct {
+	// What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail
+	// with block_unavailable). Treat a value you don't know as 'unavailable'.
+	State string `json:"state"`
+	// A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a
+	// reason you don't know as it is, or show message.
+	Reason string `json:"reason"`
+	// The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It
+	// may be left out.
+	Message *string `json:"message,omitempty"`
+	// When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left
+	// out when no time is set.
+	RetryAt *string `json:"retry_at,omitempty"`
 }
 
 // BlockCreatorListReply contains the result and event sequence from [Conn.BlockCreatorList].
@@ -2295,8 +2396,8 @@ type ClientKeymapResultConfig struct {
 	// The ID of the server process, as server.status reports it. A new value means the server
 	// restarted, so send your client.set_script scripts again.
 	InstanceID string `json:"instance_id"`
-	// The SHA-256 of the configuration file and the modules it requires while it loads, in lowercase
-	// hexadecimal. Empty if there's no file or it couldn't be read.
+	// Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase
+	// hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file.
 	Hash string `json:"hash"`
 }
 
@@ -2474,6 +2575,10 @@ type DataConnectArgs struct {
 	// The subprotocol the data connection will use, such as rex.data.terminal.v1. If set, the ticket
 	// works only on a connection that uses it.
 	Subprotocol *string `json:"subprotocol,omitempty"`
+	// The channel nonce the data connection will have, as a decimal number from 1 to
+	// 18446744073709551615. Leave it out and the server picks one. A server that passes the stream on
+	// to a client of its own sends that client's nonce.
+	ChannelNonce *string `json:"channel_nonce,omitempty"`
 }
 
 // DataConnectResult contains the result of [Conn.DataConnect].
@@ -2869,6 +2974,13 @@ type ServerPairingRemoveReply struct {
 	Seq uint64
 }
 
+// ServerPluginRestartArgs contains arguments for [Conn.ServerPluginRestart].
+type ServerPluginRestartArgs struct {
+	// The plugin's name, as server.status lists it in plugins.
+	// Required.
+	Name string `json:"name"`
+}
+
 // ServerStatusResult contains the result of [Conn.ServerStatus].
 type ServerStatusResult struct {
 	// The server's process ID.
@@ -2905,10 +3017,19 @@ type ServerStatusResult struct {
 	// and why, and whether the server must restart to apply it. Left out when there is no policy. A
 	// server that leaves it out for that reason lists the device_policy feature in its welcome.
 	DevicePolicy *ServerStatusResultDevicePolicy `json:"device_policy,omitempty"`
+	// Each block plugin the server runs, in the order the configuration file declares them, then each
+	// removed plugin that still has blocks. Left out when there are none.
+	Plugins []ServerStatusResultPluginItem `json:"plugins,omitempty"`
+	// Identifies this version of plugins. It starts at zero when the server starts and goes up each
+	// time plugins changes. If a plugins_changed event carries a higher number, call server.status
+	// again. Left out when it is zero.
+	PluginsGeneration *int64 `json:"plugins_generation,omitempty"`
 }
 
 type ServerStatusResultTailscale struct {
-	// Why built-in Tailscale turned off after its HTTPS listener failed. The next enable clears it.
+	// A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as
+	// a security tool that blocked it. The next enable clears it. While starting: what the start is
+	// waiting for, such as someone to approve the program that runs Tailscale. It clears by itself.
 	Error *string `json:"error,omitempty"`
 	// 'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet
 	// admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as
@@ -2958,8 +3079,8 @@ type ServerStatusResultConfig struct {
 	// How many times the server has loaded its configuration file since it started, counting from 1.
 	// It goes up on every load, even one that fails.
 	Generation int64 `json:"generation"`
-	// The SHA-256 of the configuration file and the modules it requires while it loads, in lowercase
-	// hexadecimal. Empty if there's no file or it couldn't be read.
+	// Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase
+	// hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file.
 	Hash string `json:"hash"`
 }
 
@@ -3090,6 +3211,43 @@ type ServerStatusResultDevicePolicyDisabledItem struct {
 	Store *string `json:"store,omitempty"`
 	// A sentence that says why the item is off, to show to a person.
 	Reason *string `json:"reason,omitempty"`
+}
+
+type ServerStatusResultPluginItem struct {
+	// The plugin's name, as rex.plugin declares it in the configuration file.
+	Name string `json:"name"`
+	// Why the plugin can't run blocks right now, in the same words as its creators' and blocks'
+	// availability, such as plugin_crashed with the time of the next start. Left out while the plugin
+	// runs.
+	Availability *BlockCreatorListResultCreatorItemAvailability `json:"availability,omitempty"`
+	// The process ID of the plugin's program. Left out while no process runs.
+	PID *int64 `json:"pid,omitempty"`
+	// The version the plugin reported when it last started. The text comes from the plugin. One line
+	// of at most 256 bytes. Left out until the plugin has started once.
+	Version *string `json:"version,omitempty"`
+	// How many times the server started the plugin again after its first start, for any reason. Left
+	// out when zero.
+	Restarts *int64 `json:"restarts,omitempty"`
+	// The most recent problem with the plugin, such as a crash. Kept after the plugin runs again. Left
+	// out if nothing has gone wrong.
+	LastError *ServerStatusResultPluginItemLastError `json:"last_error,omitempty"`
+	// The names of the plugin's block creators that sessions can use, sorted. Left out when there are
+	// none.
+	Creators []string `json:"creators,omitempty"`
+	// True if the plugin's program changed on disk since the plugin started. The new version runs
+	// after the next restart. Left out when false.
+	UpdatePending *bool `json:"update_pending,omitempty"`
+}
+
+type ServerStatusResultPluginItemLastError struct {
+	// The problem, in a sentence the server writes, such as 'the plugin crashed (exit status 1)'.
+	// Never contains text from the plugin.
+	Message string `json:"message"`
+	// The plugin's own explanation, such as why it rejected its settings. The text comes from the
+	// plugin. One line of at most 256 bytes. Left out when the plugin gave none.
+	PluginMessage *string `json:"plugin_message,omitempty"`
+	// When the problem happened, as an RFC 3339 timestamp.
+	At *string `json:"at,omitempty"`
 }
 
 // ServerStatusReply contains the result and event sequence from [Conn.ServerStatus].
@@ -3535,8 +3693,25 @@ type SessionDescribeBlockResultBlock struct {
 	// The layer the block is in, as session.view and session.set_layer_state name it. Left out when
 	// the block is detached.
 	LayerID *string `json:"layer_id,omitempty"`
+	// The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is
+	// the host the block was created with. Left out when the block runs on this server.
+	Host *string `json:"host,omitempty"`
 	// The client that owns the block. Left out when the block has no owner.
 	Owner *string `json:"owner,omitempty"`
+	// Why the block can't take calls or input right now, as in session.view. Left out when the block
+	// is available.
+	Availability *BlockCreatorListResultCreatorItemAvailability `json:"availability,omitempty"`
+	// The kinds of user interface the block presents, in the order it prefers them. 'terminal' means
+	// the block serves the terminal data stream and the methods and events a terminal renderer uses,
+	// so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the
+	// first one you do. Left out when the block presents none. A server that predates this member
+	// never sends it. With such a server, decide by creator_name as before. A block may list different
+	// kinds after block_availability_changed says it is available again, so read it again then.
+	UI []string `json:"ui,omitempty"`
+	// True if items can be dragged out of the block, as in session.view.
+	Drag *bool `json:"drag,omitempty"`
+	// What the block accepts when items are dropped on it, as in session.view.
+	Drop []string `json:"drop,omitempty"`
 }
 
 // SessionDescribeBlockReply contains the result and event sequence from [Conn.SessionDescribeBlock].
@@ -4012,6 +4187,10 @@ type SessionNewBlockArgs struct {
 	Options any `json:"options,omitempty"`
 	// The block's label, up to 128 characters. Defaults to the flavor's short name, such as shell.
 	Label *string `json:"label,omitempty"`
+	// The host to run the block on, as the ID of a record from hosts.list, such as host:<uuid>. Leave
+	// it out to run the block on this server. The block appears in this session, and the host's server
+	// runs it.
+	Host *string `json:"host,omitempty"`
 	// A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that
 	// repeats the key of an earlier successful call to the same method by the same principal, a short
 	// time later, creates nothing and returns the earlier response.
@@ -4531,8 +4710,30 @@ type SessionViewResultWindowItemLayerItemBlockItem struct {
 	// Identifies the machine and account the block runs as. If it equals your local server's host_id,
 	// the block sees the same files you do. Otherwise treat the block as remote.
 	HostID *string `json:"host_id,omitempty"`
+	// The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is
+	// the host the block was created with. Left out when the block runs on this server.
+	Host *string `json:"host,omitempty"`
 	// The client that owns the block. Left out when the block has no owner.
 	Owner *string `json:"owner,omitempty"`
+	// Why the block can't take calls or input right now, with a reason and a retry time. Left out when
+	// the block is available. Show the block in its place either way.
+	Availability *BlockCreatorListResultCreatorItemAvailability `json:"availability,omitempty"`
+	// The kinds of user interface the block presents, in the order it prefers them. 'terminal' means
+	// the block serves the terminal data stream and the methods and events a terminal renderer uses,
+	// so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the
+	// first one you do. Left out when the block presents none. A server that predates this member
+	// never sends it. With such a server, decide by creator_name as before. A block may list different
+	// kinds after block_availability_changed says it is available again, so read it again then.
+	UI []string `json:"ui,omitempty"`
+	// True if items can be dragged out of the block. Call its drag method at the cell where a drag
+	// starts. Left out when they can't, and by older servers. Read it again after
+	// block_availability_changed.
+	Drag *bool `json:"drag,omitempty"`
+	// What the block accepts when items are dropped on it with its drop method. An entry without a
+	// slash is a kind of item, such as file or directory. An entry with a slash is a media type, such
+	// as text/plain. Skip entries you don't recognize. Left out when the block accepts no drops, and
+	// by older servers. Read it again after block_availability_changed.
+	Drop []string `json:"drop,omitempty"`
 }
 
 // SessionViewReply contains the result and event sequence from [Conn.SessionView].
@@ -4800,6 +5001,113 @@ type FSDownloadBeginReply struct {
 	Seq uint64
 }
 
+// FSDragArgs contains arguments for [Conn.FSDrag].
+type FSDragArgs struct {
+	// The cell where the drag starts, counted as in a mouse event.
+	At *FSDragArgsAt `json:"at,omitempty"`
+}
+
+type FSDragArgsAt struct {
+	// The column, counting from 0 at the block's left edge.
+	// Required.
+	X int64 `json:"x"`
+	// The row, counting from 0 at the block's top edge.
+	// Required.
+	Y int64 `json:"y"`
+}
+
+// FSDragResult contains the result of [Conn.FSDrag].
+type FSDragResult struct {
+	// The things that can be dragged from the cell. Left out when there is nothing to drag there. That
+	// is not an error.
+	Items []FSDragResultItemItem `json:"items,omitempty"`
+}
+
+type FSDragResultItemItem struct {
+	// What the item is: file, directory or data. Treat any other value as data.
+	Kind string `json:"kind"`
+	// A single file name, such as report.pdf, never a path. Left out for data with no name.
+	Name *string `json:"name,omitempty"`
+	// The media type without parameters, such as application/pdf. For a file it is usually guessed
+	// from the name. Left out when it is not known.
+	Mime *string `json:"mime,omitempty"`
+	// The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of
+	// 0.
+	Size *int64 `json:"size,omitempty"`
+	// The absolute path of the item on the machine that holds it: the source block's machine, or the
+	// client's own for an item from the client. Send it to a target only when the target block has the
+	// same host_id as that machine. Even then it is only a hint.
+	Path *string `json:"path,omitempty"`
+	// Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one
+	// drag.
+	Data *string `json:"data,omitempty"`
+	// A data ref on the source block that serves the item's content. Never forward it to the target.
+	Ref *string `json:"ref,omitempty"`
+}
+
+// FSDragReply contains the result and event sequence from [Conn.FSDrag].
+type FSDragReply struct {
+	Result FSDragResult
+	// Seq is the last event sequence queued before Rex started the request.
+	Seq uint64
+}
+
+// FSDropArgs contains arguments for [Conn.FSDrop].
+type FSDropArgs struct {
+	// The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no
+	// position, as for a paste or a picked attachment. A drop with no position is not a drop on the
+	// top left cell.
+	At *FSDragArgsAt `json:"at,omitempty"`
+	// The dropped items, from a source block's drag output or from the client's own machine. Include
+	// path only when the target block has the same host_id as the machine that holds the item. Never
+	// include ref.
+	Items []FSDropArgsItemItem `json:"items,omitzero"`
+}
+
+type FSDropArgsItemItem struct {
+	// What the item is: file, directory or data. Treat any other value as data.
+	// Required.
+	Kind string `json:"kind"`
+	// A single file name, such as report.pdf, never a path. Left out for data with no name.
+	Name *string `json:"name,omitempty"`
+	// The media type without parameters, such as application/pdf. For a file it is usually guessed
+	// from the name. Left out when it is not known.
+	Mime *string `json:"mime,omitempty"`
+	// The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of
+	// 0.
+	Size *int64 `json:"size,omitempty"`
+	// The absolute path of the item on the machine that holds it: the source block's machine, or the
+	// client's own for an item from the client. Send it to a target only when the target block has the
+	// same host_id as that machine. Even then it is only a hint.
+	Path *string `json:"path,omitempty"`
+	// Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one
+	// drag.
+	Data *string `json:"data,omitempty"`
+	// A data ref on the source block that serves the item's content. Never forward it to the target.
+	Ref *string `json:"ref,omitempty"`
+}
+
+// FSDropResult contains the result of [Conn.FSDrop].
+type FSDropResult struct {
+	// The items whose content the target wants, each with the data ref to send it to. Left out when
+	// the target needs nothing more.
+	Send []FSDropResultSendItem `json:"send,omitempty"`
+}
+
+type FSDropResultSendItem struct {
+	// The index of the item in the drop input's items.
+	Item int64 `json:"item"`
+	// The data ref on the target block to send the item's content to.
+	Ref string `json:"ref"`
+}
+
+// FSDropReply contains the result and event sequence from [Conn.FSDrop].
+type FSDropReply struct {
+	Result FSDropResult
+	// Seq is the last event sequence queued before Rex started the request.
+	Seq uint64
+}
+
 // FSUploadBeginArgs contains arguments for [Conn.FSUploadBegin].
 type FSUploadBeginArgs struct {
 	// The ref for the upload's data stream: upload: followed by a UUID the client chooses, in
@@ -5001,6 +5309,32 @@ type TerminalDownloadBeginResult struct {
 // TerminalDownloadBeginReply contains the result and event sequence from [Conn.TerminalDownloadBegin].
 type TerminalDownloadBeginReply struct {
 	Result TerminalDownloadBeginResult
+	// Seq is the last event sequence queued before Rex started the request.
+	Seq uint64
+}
+
+// TerminalDropArgs contains arguments for [Conn.TerminalDrop].
+type TerminalDropArgs struct {
+	// The cell the items were dropped on, counted as in a mouse event. Left out when the drop has no
+	// position, as for a paste or a picked attachment. A drop with no position is not a drop on the
+	// top left cell.
+	At *FSDragArgsAt `json:"at,omitempty"`
+	// The dropped items, from a source block's drag output or from the client's own machine. Include
+	// path only when the target block has the same host_id as the machine that holds the item. Never
+	// include ref.
+	Items []FSDropArgsItemItem `json:"items,omitzero"`
+}
+
+// TerminalDropResult contains the result of [Conn.TerminalDrop].
+type TerminalDropResult struct {
+	// The items whose content the target wants, each with the data ref to send it to. Left out when
+	// the target needs nothing more.
+	Send []FSDropResultSendItem `json:"send,omitempty"`
+}
+
+// TerminalDropReply contains the result and event sequence from [Conn.TerminalDrop].
+type TerminalDropReply struct {
+	Result TerminalDropResult
 	// Seq is the last event sequence queued before Rex started the request.
 	Seq uint64
 }

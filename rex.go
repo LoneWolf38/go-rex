@@ -38,7 +38,7 @@ const (
 	DATA_API    = "/api/data"
 	HELP_API    = "/api/help"
 
-	APIRevision     = 41
+	APIRevision     = 52
 	ControlProtocol = "rex.control.v1"
 )
 

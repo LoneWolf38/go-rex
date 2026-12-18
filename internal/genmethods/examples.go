@@ -13,12 +13,15 @@ import (
 // Explicit samples cover methods whose arguments have no example in API.md.
 var exampleArguments = map[string]string{
 	"focus_history.reverse":                    `{}`,
+	"com.superlogical.fs.drag":                 `{"at":{"x":0,"y":0}}`,
+	"com.superlogical.fs.drop":                 `{"at":{"x":0,"y":0},"items":[{"kind":"data","name":"hello.txt","data":"aGVsbG8K"}]}`,
 	"com.superlogical.fs.download_begin":       `{"ref":"download:01234567-89ab-4def-8123-456789abcdef","paths":["README.md"]}`,
 	"com.superlogical.fs.upload_begin":         `{"ref":"upload:01234567-89ab-4def-8123-456789abcdef","roots":1,"entries":1,"size":5}`,
 	"com.superlogical.onboarding.set_step":     `{"step":""}`,
 	"com.superlogical.terminal.blob_read":      `{"max_bytes":4096}`,
 	"com.superlogical.terminal.clipboard_read": `{"max_bytes":4096}`,
 	"com.superlogical.terminal.download_begin": `{"ref":"download:01234567-89ab-4def-8123-456789abcdef","path":"README.md"}`,
+	"com.superlogical.terminal.drop":           `{"items":[{"kind":"data","name":"hello.txt","data":"aGVsbG8K"}]}`,
 	"com.superlogical.terminal.format":         `{"format":"text","trim":true}`,
 	"com.superlogical.terminal.input":          `{"parts":[{"paste":"ls"},{"key":"enter"}]}`,
 	"com.superlogical.terminal.list_dir":       `{"path":".","files":true}`,
